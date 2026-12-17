@@ -32,7 +32,7 @@
 - [x] 2. Каркас проекта: git init, PLAN/LOG/README, .gitignore.
 - [x] 3. Кириллический шрифт u8g2_font_6x13_t_cyrillic → font_cyr.h.
 - [ ] 4. Сгенерировать ir_codes.h (таблица 170 кодов из tv-off JSON).
-- [ ] 5. Прошивка: ir_gone.ino + ir_tx.h/cpp (заставка, меню, перебор, отправка).
+- [ ] 5. Прошивка: ir-gone.ino + ir_tx.h/cpp (заставка, меню, перебор, отправка).
 - [ ] 6. Сборка arduino-cli (FQBN esp32:esp32:m5stack_cardputer).
 - [ ] 7. Прошивка Cardputer ADV через /dev/ttyACM0.
 - [ ] 8. Финальная проверка, лог, коммит.
