@@ -82,35 +82,35 @@ enum SweepGroup : uint8_t { SG_ALL, SG_TV_TOP, SG_TV_ALL, SG_LED, SG_COUNT };
 
 static const char* const kGroupNames[SG_COUNT] = {
     "Все устройства",
-    "ТВ — топ РФ",
-    "ТВ — все",
+    "ТВ - топ РФ",
+    "ТВ - все",
     "Гирлянды и LED",
 };
 
 // ---------------- текст справки ----------------
 static const char* const kHelpLines[] = {
-    "IR-GONE v1.0 — ИК-выключатель",
+    "IR-GONE v1.0 - ИК-выключатель",
     "техники (ТВ, гирлянды, LED).",
     "",
     "Клавиши:",
-    "  ; или w — вверх",
-    "  . или s — вниз",
-    "  Enter — OK / запуск",
-    "  Backspace — назад",
+    "  ; или w - вверх",
+    "  . или s - вниз",
+    "  Enter - OK / запуск",
+    "  Backspace - назад",
     "",
-    "1. Автоперебор — передача",
+    "1. Автоперебор - передача",
     "   всех OFF-кодов выбранной",
     "   группы или всех подряд.",
-    "2. Категории — ТВ / гирлянды:",
-    "   устройство → команда →",
-    "   Enter — передача по ИК.",
+    "2. Категории - ТВ / гирлянды:",
+    "   список устройств, выбор",
+    "   команды, Enter - передача.",
     "",
     "ИК: встроенный передатчик",
     "Cardputer ADV, GPIO44, 38 кГц,",
-    "расстояние 1–5 м.",
+    "расстояние 1-5 м.",
     "",
     "Внимание: многие пульты",
-    "гирлянд — RF 433 МГц, а не ИК.",
+    "гирлянд - RF 433 МГц, а не ИК.",
     "Проверьте камеру телефона.",
     "",
     "Коды: Meta-TV-IR, Flipper-IRDB",
@@ -216,7 +216,7 @@ static void renderMain() {
 }
 
 static void renderSweepGroup() {
-    drawTitle("Автоперебор — группа");
+    drawTitle("Автоперебор - группа");
     for (int vi = 0; vi < SG_COUNT; vi++) {
         int i = vi;  // групп всего 4 — прокрутка не нужна
         snprintf(s_buf, sizeof(s_buf), "%s (%u)", kGroupNames[i],
@@ -257,7 +257,7 @@ static void renderSweepRun() {
              (unsigned)s_sweepPos, (unsigned)s_sweepCount, (unsigned)s_sweepSent);
     s_spr->print(s_buf);
 
-    drawHint("Enter/Del — стоп");
+    drawHint("Enter/Del - стоп");
 }
 
 static void renderSweepDone() {
@@ -267,7 +267,7 @@ static void renderSweepDone() {
     snprintf(s_buf, sizeof(s_buf), "Отправлено кодов: %u из %u",
              (unsigned)s_sweepSent, (unsigned)s_sweepCount);
     s_spr->print(s_buf);
-    drawHint("Enter — назад");
+    drawHint("Enter - назад");
 }
 
 static void renderCategories() {

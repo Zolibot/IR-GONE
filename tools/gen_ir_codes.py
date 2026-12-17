@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-# Генератор ir_codes.h / ir_codes.cpp из данных проекта tv-off.
+# Генератор ir_codes.h из данных проекта tv-off.
 # Источники: /tmp/.private/greger/opencode/tv_codes.json и garland_codes.json
 # (экстракция из Meta-TV-IR + Flipper-IRDB, little-endian-корректная).
 # Запуск: python3 tools/gen_ir_codes.py  (из корня ir-gone)
+# Результат: единый ir_codes.h (static-таблица + constexpr-размер;
+# используется только ir-gone.ino, поэтому extern не нужен).
 import json, os
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -60,30 +62,33 @@ struct IrCode {
   uint8_t  tier;      // популярность ТВ в РФ: 1..3 (0 — не ТВ)
   uint8_t  proto;     // IrProto
   uint16_t bits;      // длина кадра
-  uint16_t addr;      // логический адрес
+  uint32_t addr;      // логический адрес (Kaseikyo — 24 бита)
   uint16_t cmd;       // логическая команда
   uint32_t full;      // каноническая рамка MSB-first (NEC/NECext/Samsung), иначе 0
 };
 
-extern const IrCode kIrCodes[];
-extern const uint16_t kIrCodesCount;
-
-const char* irProtoName(uint8_t proto);
+static const IrCode kIrCodes[] = {
 '''
-open(os.path.join(BASE, 'ir_codes.h'), 'w', encoding='utf-8').write(hdr)
 
-lines = ['// АВТО-ГЕНЕРАЦИЯ: таблица ИК-кодов выключения (tools/gen_ir_codes.py).',
-         '#include "ir_codes.h"', '',
-         'const char* irProtoName(uint8_t proto) {',
-         '  static const char* names[PR_COUNT] = {',
-         '    "NEC", "NECext", "Samsung", "Sony", "RC5", "RC6",',
-         '    "Kaseikyo", "RCA", "JVC", "Pioneer", "Sharp"};',
-         '  return (proto < PR_COUNT) ? names[proto] : "?";',
-         '}', '',
-         'const IrCode kIrCodes[] = {']
 for (name, btn, cat, tier, proto, bits, addr, cmd, full) in entries:
-    lines.append(f'  {{"{esc(name)}", "{esc(btn)}", {cat}, {tier}, {proto}, {bits}, 0x{addr:04X}, 0x{cmd:04X}, 0x{full:08X}UL}},')
-lines += ['};', '',
-          'const uint16_t kIrCodesCount = sizeof(kIrCodes) / sizeof(kIrCodes[0]);']
-open(os.path.join(BASE, 'ir_codes.cpp'), 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
-print(f'OK: {len(entries)} кодов (ТВ: {sum(1 for e in entries if e[2]=="CAT_TV")}, LED: {sum(1 for e in entries if e[2]=="CAT_LED")})')
+    hdr += f'  {{"{esc(name)}", "{esc(btn)}", {cat}, {tier}, {proto}, {bits}, 0x{addr:06X}U, 0x{cmd:04X}, 0x{full:08X}UL}},\n'
+
+hdr += '''};
+
+static constexpr uint16_t kIrCodesCount = sizeof(kIrCodes) / sizeof(kIrCodes[0]);
+
+static inline const char* irProtoName(uint8_t proto) {
+  static const char* names[PR_COUNT] = {
+    "NEC", "NECext", "Samsung", "Sony", "RC5", "RC6",
+    "Kaseikyo", "RCA", "JVC", "Pioneer", "Sharp"};
+  return (proto < PR_COUNT) ? names[proto] : "?";
+}
+'''
+
+open(os.path.join(BASE, 'ir_codes.h'), 'w', encoding='utf-8').write(hdr)
+# старый отдельный .cpp больше не нужен
+cpp = os.path.join(BASE, 'ir_codes.cpp')
+if os.path.exists(cpp):
+    os.remove(cpp)
+print(f'OK: ir_codes.h — {len(entries)} кодов '
+      f'(ТВ: {sum(1 for e in entries if e[2]=="CAT_TV")}, LED: {sum(1 for e in entries if e[2]=="CAT_LED")})')
