@@ -111,12 +111,19 @@
 
 ## Шаг 8. Публикация на GitHub
 
-- Проверка на чувствительные данные (пароли/токены/SSID, включая историю git).
-- Установка `gh`, создание репозитория, push, релиз v1.0 с двумя бинарниками.
-- (в процессе)
+- Проверка на чувствительные данные: рабочее дерево и вся история git
+  (пароли/токены/ключи/SSID) — чисто; uarterm (с MQTTSecrets.h) не затрагивался.
+- `gh` (v2.107.0, залогинен как Zolibot, scope repo) — репозиторий создан:
+  **https://github.com/Zolibot/IR-GONE** (public, как UARTerm), ветка master.
+- Релиз **v1.0**: https://github.com/Zolibot/IR-GONE/releases/tag/v1.0
+  - `IR-GONE_v1.0_8MB_merged.bin` (8 МБ) — полная прошивка, USB @0x0;
+  - `IR-GONE_v1.0_8MB_app.bin` (584 КБ) — app-only, Launcher/SD или @0x10000.
+- Бинарники в git не попадают (.gitignore `*.bin`) — живут в releases/ и на релизе.
 
 ## Итог
 
-- **IR-GONE v1.0** собран, прошит на Cardputer ADV, опубликуется на GitHub.
+- **IR-GONE v1.0** собран, прошит на Cardputer ADV, опубликован:
+  https://github.com/Zolibot/IR-GONE (public) + релиз v1.0 с двумя бинарниками.
 - Сборка: 583527 байт flash (17%), 27808 байт RAM (8%).
 - Две прошивки: полная (merged, USB 0x0) и launcher app-only (SD/0x10000).
+- Проект завершён: заставка → меню (4 пункта) → перебор/категории/справка/настройки.
