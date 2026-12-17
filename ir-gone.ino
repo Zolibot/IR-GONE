@@ -17,6 +17,7 @@
 
 #include <M5Cardputer.h>
 #include <M5GFX.h>
+#include <Preferences.h>
 #include "font_cyr.h"
 #include "ir_codes.h"
 #include "ir_tx.h"
@@ -44,6 +45,7 @@ enum Screen : uint8_t {
     SCR_DEVICES,
     SCR_CODES,
     SCR_HELP,
+    SCR_SETTINGS,
 };
 
 static Screen s_screen = SCR_MAIN;
@@ -60,6 +62,10 @@ static int s_devScroll = 0;
 static int s_cmdIdx = 0;             // экран кода устройства (всегда 0 — один код)
 static int s_helpIdx = 0;            // прокрутка справки
 static int s_helpScroll = 0;
+static int s_pinIdx = 0;              // выбор пина ИК в настройках
+static int s_pinScroll = 0;
+static uint16_t s_activePin = IR_PIN; // текущий пин ИК-передатчика
+static Preferences s_prefs;
 static bool s_dirty = true;
 
 // отфильтрованные списки: индексы в kIrCodes по категории
@@ -87,6 +93,11 @@ static const char* const kGroupNames[SG_COUNT] = {
     "Гирлянды и LED",
 };
 
+// Пины ИК-передатчика: 44 - встроенный (Cardputer ADV),
+// остальные - внешние ИК-диоды на свободных GPIO.
+static const uint16_t kIrPins[] = {44, 3, 4, 5, 13, 14, 15, 39, 40};
+static constexpr int kIrPinsCount = sizeof(kIrPins) / sizeof(kIrPins[0]);
+
 // ---------------- текст справки ----------------
 static const char* const kHelpLines[] = {
     "IR-GONE v1.0 - ИК-выключатель",
@@ -99,15 +110,20 @@ static const char* const kHelpLines[] = {
     "  Backspace - назад",
     "",
     "1. Автоперебор - передача",
-    "   всех OFF-кодов выбранной",
-    "   группы или всех подряд.",
+    "   всех OFF-кодов группы.",
     "2. Категории - ТВ / гирлянды:",
-    "   список устройств, выбор",
-    "   команды, Enter - передача.",
+    "   устройство, код, Enter.",
+    "3. Настройки - пин ИК:",
+    "   встроенный GPIO44 или",
+    "   внешние GPIO3,4,5,13,",
+    "   14,15,39,40 (выбор Enter).",
     "",
-    "ИК: встроенный передатчик",
-    "Cardputer ADV, GPIO44, 38 кГц,",
-    "расстояние 1-5 м.",
+    "Внешний ИК-светодиод:",
+    "  анод (+) -> на GPIO через",
+    "  резистор 47-100 Ом;",
+    "  катод (-) -> GND.",
+    "  GPIO HIGH - диод открыт",
+    "  (активно-высокий, 38 кГц).",
     "",
     "Внимание: многие пульты",
     "гирлянд - RF 433 МГц, а не ИК.",
@@ -206,12 +222,13 @@ static char s_buf[48];
 
 static void renderMain() {
     drawTitle("IR-GONE v1.0");
-    static const char* items[3] = {
+    static const char* items[4] = {
         "1. Автоперебор кодов",
         "2. Категории устройств",
         "3. Справка",
+        "4. Настройки",
     };
-    renderList(items, 3, s_menuIdx, 0);
+    renderList(items, 4, s_menuIdx, 0);
     drawHint(";.=выбор  Enter=OK");
 }
 
@@ -371,6 +388,49 @@ static void renderCodes() {
     drawHint("Enter=передать  Del=назад");
 }
 
+static void renderSettings() {
+    drawTitle("Настройки: пин ИК");
+
+    static const char* rowPtrs[LIST_ROWS];
+    static char rowBufs[LIST_ROWS][32];
+    int count = kIrPinsCount;
+
+    for (int vi = 0; vi < LIST_ROWS; vi++) {
+        int i = s_pinScroll + vi;
+        if (i >= count) break;
+        bool active = (kIrPins[i] == s_activePin);
+        if (kIrPins[i] == 44)
+            snprintf(rowBufs[vi], sizeof(rowBufs[vi]),
+                     "GPIO44 - встроенный%s", active ? " *" : "");
+        else
+            snprintf(rowBufs[vi], sizeof(rowBufs[vi]),
+                     "GPIO%u - внешний%s", (unsigned)kIrPins[i],
+                     active ? " *" : "");
+        rowPtrs[vi] = rowBufs[vi];
+    }
+    for (int vi = 0; vi < LIST_ROWS; vi++) {
+        int i = s_pinScroll + vi;
+        if (i >= count) break;
+        drawListRow(vi, i, rowPtrs[vi], i == s_pinIdx);
+    }
+    if (s_pinScroll > 0) {
+        s_spr->setTextColor(TFT_DARKGREY, TFT_BLACK);
+        s_spr->setCursor(SW - 10, LIST_Y - 2);
+        s_spr->print("^");
+    }
+    if (s_pinScroll + LIST_ROWS < count) {
+        s_spr->setTextColor(TFT_DARKGREY, TFT_BLACK);
+        s_spr->setCursor(SW - 10, HINT_Y - 14);
+        s_spr->print("v");
+    }
+    if (s_status[0]) {
+        s_spr->setTextColor(TFT_GREEN, TFT_BLACK);
+        s_spr->setCursor(6, HINT_Y - 12);
+        s_spr->print(s_status);
+    }
+    drawHint("Enter=выбор  Del=назад");
+}
+
 static void renderHelp() {
     drawTitle("Справка");
     for (int vi = 0; vi < LIST_ROWS; vi++) {
@@ -405,6 +465,7 @@ static void render() {
         case SCR_DEVICES:     renderDevices();     break;
         case SCR_CODES:       renderCodes();       break;
         case SCR_HELP:        renderHelp();        break;
+        case SCR_SETTINGS:    renderSettings();    break;
     }
     s_spr->pushSprite(0, 0);
     s_dirty = false;
@@ -451,12 +512,13 @@ static void handleInput(bool up, bool down, bool ok, bool back) {
     switch (s_screen) {
         case SCR_MAIN:
             if (up && s_menuIdx > 0) { s_menuIdx--; s_dirty = true; }
-            if (down && s_menuIdx < 2) { s_menuIdx++; s_dirty = true; }
+            if (down && s_menuIdx < 3) { s_menuIdx++; s_dirty = true; }
             if (ok) {
                 s_status[0] = 0;
                 if (s_menuIdx == 0) { s_screen = SCR_SWEEP_GROUP; s_dirty = true; }
                 else if (s_menuIdx == 1) { s_screen = SCR_CATEGORIES; s_dirty = true; }
-                else { s_screen = SCR_HELP; s_helpIdx = 0; s_helpScroll = 0; s_dirty = true; }
+                else if (s_menuIdx == 2) { s_screen = SCR_HELP; s_helpIdx = 0; s_helpScroll = 0; s_dirty = true; }
+                else { s_screen = SCR_SETTINGS; s_dirty = true; }
             }
             break;
 
@@ -520,6 +582,36 @@ static void handleInput(bool up, bool down, bool ok, bool back) {
             if (s_helpIdx >= s_helpScroll + LIST_ROWS) s_helpScroll = s_helpIdx - LIST_ROWS + 1;
             if (back) { s_screen = SCR_MAIN; s_dirty = true; }
             break;
+
+        case SCR_SETTINGS: {
+            if (up && s_pinIdx > 0) {
+                s_pinIdx--;
+                if (s_pinIdx < s_pinScroll) s_pinScroll = s_pinIdx;
+                s_dirty = true;
+            }
+            if (down && s_pinIdx < kIrPinsCount - 1) {
+                s_pinIdx++;
+                if (s_pinIdx >= s_pinScroll + LIST_ROWS)
+                    s_pinScroll = s_pinIdx - LIST_ROWS + 1;
+                s_dirty = true;
+            }
+            if (ok) {
+                uint16_t p = kIrPins[s_pinIdx];
+                if (p != s_activePin) {
+                    ir_tx::setPin(p);
+                    s_activePin = p;
+                    s_prefs.putUInt("pin", p);
+                    snprintf(s_status, sizeof(s_status),
+                             "GPIO%u применён", (unsigned)p);
+                } else {
+                    snprintf(s_status, sizeof(s_status),
+                             "GPIO%u уже активен", (unsigned)p);
+                }
+                s_dirty = true;
+            }
+            if (back) { s_screen = SCR_MAIN; s_dirty = true; }
+            break;
+        }
     }
 }
 
@@ -578,7 +670,18 @@ void setup() {
         while (true) delay(1000);
     }
 
-    ir_tx::begin(IR_PIN);
+    // Пин ИК-передатчика из NVS (по умолчанию - встроенный GPIO44)
+    s_prefs.begin("irgone", false);
+    uint16_t savedPin = s_prefs.getUInt("pin", IR_PIN);
+    s_activePin = IR_PIN;
+    for (int i = 0; i < kIrPinsCount; i++) {
+        if (kIrPins[i] == savedPin) {
+            s_activePin = savedPin;
+            s_pinIdx = i;
+            break;
+        }
+    }
+    ir_tx::begin(s_activePin);
     buildCategoryLists();
 
     showSplash();

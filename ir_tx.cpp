@@ -3,6 +3,7 @@
 #include <IRsend.h>
 
 static IRsend* s_ir = nullptr;
+static uint16_t s_pin = 0;
 
 // --- упаковка кадров (порт из Meta-TV-IR src/ir_engine.cpp) ---
 
@@ -41,11 +42,27 @@ static uint32_t packRCA(uint32_t address, uint16_t command) {
 namespace ir_tx {
 
 void begin(uint16_t pin) {
+    s_pin = pin;
     if (!s_ir) {
         s_ir = new IRsend(pin);
         s_ir->begin();
     }
 }
+
+// Смена пина ИК-передатчика на лету (внешний ИК-диод на другом GPIO).
+// Переинициализируем объект IRsend: старый пин гасим, создаём новый.
+void setPin(uint16_t pin) {
+    if (pin == s_pin && s_ir) return;
+    if (s_ir) {
+        delete s_ir;      // объект маленький, других ресурсов нет
+        s_ir = nullptr;
+    }
+    s_pin = pin;
+    s_ir = new IRsend(pin);
+    s_ir->begin();
+}
+
+uint16_t pin() { return s_pin; }
 
 bool send(const IrCode& c) {
     if (!s_ir) return false;
