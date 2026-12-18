@@ -149,17 +149,19 @@ static void draw_splash(void)
     w = u8g2_GetStrWidth(&g_u2, "IR-GONE");
     txt((SW - w) / 2, 41, "IR-GONE");
     u8g2_SetFont(&g_u2, u8g2_font_6x13_t_cyrillic);
-    w = u8g2_GetStrWidth(&g_u2, "v1.0  Cardputer ADV");
-    txt((SW - w) / 2, 81, "v1.0  Cardputer ADV");
+    w = u8g2_GetStrWidth(&g_u2, "v1.1  Cardputer ADV");
+    txt((SW - w) / 2, 81, "v1.1  Cardputer ADV");
 }
 
 static void draw_main(void)
 {
-    title("IR-GONE v1.0");
+    title("IR-GONE v1.1");
     row(0, "1. Автоперебор кодов", 1);
-    row(1, "2. Категории устройств", 0);
-    row(2, "3. Справка", 0);
-    row(3, "4. Настройки", 0);
+    row(1, "2. Ручной перебор кодов", 0);
+    row(2, "3. Категории устройств", 0);
+    row(3, "4. Избранные устройства", 0);
+    row(4, "5. Справка", 0);
+    row(5, "6. Настройки", 0);
     hint(";.=выбор  Enter=OK");
 }
 
@@ -195,6 +197,29 @@ static void draw_devices(void)
     hint("Enter=код  Del=назад");
 }
 
+static void draw_manual(void)
+{
+    title("Ручной перебор: ТВ");
+    row(0, "Haier", 0);
+    row(1, "Hisense", 0);
+    row(2, "* LG", 1);          /* «*» — устройство уже в избранном */
+    row(3, "Samsung", 0);
+    row(4, "TCL", 0);
+    row(5, "TCL (Roku)", 0);
+    row(6, "BBK", 0);
+    arrow("v", HINT_Y - 14);
+    hint("Enter=отпр.  f=избранное  Del=назад");
+}
+
+static void draw_favorites(void)
+{
+    title("Избранные устройства");
+    row(0, "LG", 1);
+    row(1, "Samsung", 0);
+    row(2, "Baltimore: off", 0);
+    hint("Enter=передать  -=удалить  Del=назад");
+}
+
 static void draw_code_card(void)
 {
     title("LG");
@@ -223,7 +248,7 @@ static void draw_settings(void)
 static void draw_help(void)
 {
     title("Справка");
-    txt(6, LIST_Y,             "IR-GONE v1.0 - ИК-выключатель");
+    txt(6, LIST_Y,             "IR-GONE v1.1 - ИК-выключатель");
     txt(6, LIST_Y + ROW,       "техники (ТВ, гирлянды, LED).");
     /* третья строка пустая */
     txt(6, LIST_Y + 3 * ROW,   "Клавиши:");
@@ -258,5 +283,7 @@ int main(void)
     render2("07_settings",   draw_settings);
     render2("08_help",       draw_help);
     render1("09_sweep_run",  draw_sweep_run);
+    render2("10_manual",     draw_manual);
+    render2("11_favorites",  draw_favorites);
     return 0;
 }

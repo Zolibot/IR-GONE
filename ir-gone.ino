@@ -1,9 +1,13 @@
 // =====================================================================
-// IR-GONE v1.0 — ИК-выключатель техники для M5Stack Cardputer ADV
+// IR-GONE v1.1 — ИК-выключатель техники для M5Stack Cardputer ADV
 //
 // Передача ИК-кодов выключения (POWER/OFF) для телевизоров, гирлянд
 // и LED-лент, популярных в РФ. Коды: Meta-TV-IR + Flipper-IRDB
-// (таблица ir_codes.cpp, 170 кодов). Отправка: IRremoteESP8266.
+// (таблица ir_codes.h, 170 кодов). Отправка: IRremoteESP8266.
+//
+// Режимы: автоперебор, ручной перебор (Enter — отправить и перейти к
+// следующему устройству), категории, избранные устройства (SD-карта,
+// /irgone/favorites.txt), справка, настройки.
 //
 // Меню и заставка — по образцу проекта uarterm (M5GFX sprite-рендер).
 // Кириллица: шрифт u8g2_font_6x13_t_cyrillic (font_cyr.h).
@@ -12,7 +16,9 @@
 //
 // Клавиши:  ; / w — вверх    . / s — вниз
 //           Enter — OK / запуск / передача
-//           Backspace — назад (предыдущее меню)
+//           Backspace — назад (предыдущее меню / устройство)
+//           f — сохранить устройство в избранное (ручной перебор)
+//           - — удалить устройство из избранного
 // =====================================================================
 
 #include <M5Cardputer.h>
@@ -21,6 +27,7 @@
 #include "font_cyr.h"
 #include "ir_codes.h"
 #include "ir_tx.h"
+#include "favorites.h"
 
 // ---------------- константы разметки (экран 240x135) ----------------
 static constexpr int SW = 240;
@@ -44,6 +51,8 @@ enum Screen : uint8_t {
     SCR_CATEGORIES,
     SCR_DEVICES,
     SCR_CODES,
+    SCR_MANUAL,        // ручной перебор: Enter — отправить и далее
+    SCR_FAVORITES,     // избранные устройства (SD-карта)
     SCR_HELP,
     SCR_SETTINGS,
 };
@@ -67,6 +76,16 @@ static int s_pinScroll = 0;
 static uint16_t s_activePin = IR_PIN; // текущий пин ИК-передатчика
 static Preferences s_prefs;
 static bool s_dirty = true;
+
+// ручной перебор: куда ведёт экран категорий и текущее устройство
+enum CatNav : uint8_t { NAV_DEVICES, NAV_MANUAL };
+static CatNav  s_catNav = NAV_DEVICES;
+static uint8_t s_manCat = CAT_TV;     // категория ручного перебора
+static int     s_manIdx = 0;          // текущее устройство в категории
+static int     s_manScroll = 0;
+// избранное
+static int s_favIdx = 0;
+static int s_favScroll = 0;
 
 // отфильтрованные списки: индексы в kIrCodes по категории
 static uint16_t s_catList[CAT_COUNT][kIrCodesCount];
@@ -100,7 +119,7 @@ static constexpr int kIrPinsCount = sizeof(kIrPins) / sizeof(kIrPins[0]);
 
 // ---------------- текст справки ----------------
 static const char* const kHelpLines[] = {
-    "IR-GONE v1.0 - ИК-выключатель",
+    "IR-GONE v1.1 - ИК-выключатель",
     "техники (ТВ, гирлянды, LED).",
     "",
     "Клавиши:",
@@ -108,12 +127,23 @@ static const char* const kHelpLines[] = {
     "  . или s - вниз",
     "  Enter - OK / запуск",
     "  Backspace - назад",
+    "  f - в избранное",
+    "  - - удалить из избранного",
     "",
     "1. Автоперебор - передача",
     "   всех OFF-кодов группы.",
-    "2. Категории - ТВ / гирлянды:",
+    "2. Ручной перебор: Enter -",
+    "   отправить и перейти к",
+    "   следующему устройству;",
+    "   f - сохранить сработавшее",
+    "   в избранное (SD-карта);",
+    "   Del - назад.",
+    "3. Категории - ТВ / гирлянды:",
     "   устройство, код, Enter.",
-    "3. Настройки - пин ИК:",
+    "4. Избранные - сохранённые",
+    "   устройства: Enter -",
+    "   передача, - удалить.",
+    "5. Настройки - пин ИК:",
     "   встроенный GPIO44 или",
     "   внешние GPIO3,4,5,13,",
     "   14,15,39,40 (выбор Enter).",
@@ -124,6 +154,8 @@ static const char* const kHelpLines[] = {
     "  катод (-) -> GND.",
     "  GPIO HIGH - диод открыт",
     "  (активно-высокий, 38 кГц).",
+    "  Примечание: GPIO4 занят",
+    "  SD-картой (конфликт).",
     "",
     "Внимание: многие пульты",
     "гирлянд - RF 433 МГц, а не ИК.",
@@ -221,14 +253,16 @@ static void buildSweepList(int g) {
 static char s_buf[48];
 
 static void renderMain() {
-    drawTitle("IR-GONE v1.0");
-    static const char* items[4] = {
+    drawTitle("IR-GONE v1.1");
+    static const char* items[6] = {
         "1. Автоперебор кодов",
-        "2. Категории устройств",
-        "3. Справка",
-        "4. Настройки",
+        "2. Ручной перебор кодов",
+        "3. Категории устройств",
+        "4. Избранные устройства",
+        "5. Справка",
+        "6. Настройки",
     };
-    renderList(items, 4, s_menuIdx, 0);
+    renderList(items, 6, s_menuIdx, 0);
     drawHint(";.=выбор  Enter=OK");
 }
 
@@ -288,7 +322,8 @@ static void renderSweepDone() {
 }
 
 static void renderCategories() {
-    drawTitle("Категории устройств");
+    drawTitle(s_catNav == NAV_MANUAL ? "Ручной перебор - выбор"
+                                     : "Категории устройств");
     static const char* items[2] = {
         "Телевизоры",
         "Гирлянды и LED-ленты",
@@ -298,26 +333,30 @@ static void renderCategories() {
                  (unsigned)s_catCount[vi]);
         drawListRow(vi, vi, s_buf, vi == s_catIdx);
     }
-    drawHint("Enter=OK  Del=назад");
+    drawHint(s_catNav == NAV_MANUAL ? "Enter=перебор  Del=назад"
+                                    : "Enter=OK  Del=назад");
 }
 
 static void renderDevices() {
     // заголовок с названием категории
     drawTitle(s_catIdx == CAT_TV ? "Телевизоры" : "Гирлянды и LED");
 
-    // строки собираем динамически в буфер указателей
+    // строки собираем динамически в буфер указателей;
+    // «* » — устройство уже есть в избранном
     static const char* rowPtrs[LIST_ROWS];
-    static char rowBufs[LIST_ROWS][40];
+    static char rowBufs[LIST_ROWS][44];
     int count = s_catCount[s_catIdx];
 
     for (int vi = 0; vi < LIST_ROWS; vi++) {
         int i = s_devScroll + vi;
         if (i >= count) break;
         const IrCode& c = kIrCodes[s_catList[s_catIdx][i]];
+        const char* star = fav::isFavorite(c) ? "* " : "";
         if (c.cat == CAT_TV) {
-            snprintf(rowBufs[vi], sizeof(rowBufs[vi]), "%s", c.name);
+            snprintf(rowBufs[vi], sizeof(rowBufs[vi]), "%s%s", star, c.name);
         } else {
-            snprintf(rowBufs[vi], sizeof(rowBufs[vi]), "%s: %s", c.name, c.btn);
+            snprintf(rowBufs[vi], sizeof(rowBufs[vi]), "%s%s: %s",
+                     star, c.name, c.btn);
         }
         rowPtrs[vi] = rowBufs[vi];
     }
@@ -386,6 +425,111 @@ static void renderCodes() {
         s_spr->print(s_status);
     }
     drawHint("Enter=передать  Del=назад");
+}
+
+// Ручной перебор: список устройств категории, Enter — отправить и
+// перейти к следующему (в конце списка — возврат к началу), Del — назад,
+// f — сохранить текущее устройство в избранное.
+static void renderManual() {
+    drawTitle(s_manCat == CAT_TV ? "Ручной перебор: ТВ"
+                                 : "Ручной перебор: LED");
+
+    static const char* rowPtrs[LIST_ROWS];
+    static char rowBufs[LIST_ROWS][44];
+    int count = s_catCount[s_manCat];
+
+    for (int vi = 0; vi < LIST_ROWS; vi++) {
+        int i = s_manScroll + vi;
+        if (i >= count) break;
+        const IrCode& c = kIrCodes[s_catList[s_manCat][i]];
+        const char* star = fav::isFavorite(c) ? "* " : "";
+        if (c.cat == CAT_TV) {
+            snprintf(rowBufs[vi], sizeof(rowBufs[vi]), "%s%s", star, c.name);
+        } else {
+            snprintf(rowBufs[vi], sizeof(rowBufs[vi]), "%s%s: %s",
+                     star, c.name, c.btn);
+        }
+        rowPtrs[vi] = rowBufs[vi];
+    }
+    for (int vi = 0; vi < LIST_ROWS; vi++) {
+        int i = s_manScroll + vi;
+        if (i >= count) break;
+        drawListRow(vi, i, rowPtrs[vi], i == s_manIdx);
+    }
+    if (s_manScroll > 0) {
+        s_spr->setTextColor(TFT_DARKGREY, TFT_BLACK);
+        s_spr->setCursor(SW - 10, LIST_Y - 2);
+        s_spr->print("^");
+    }
+    if (s_manScroll + LIST_ROWS < count) {
+        s_spr->setTextColor(TFT_DARKGREY, TFT_BLACK);
+        s_spr->setCursor(SW - 10, HINT_Y - 14);
+        s_spr->print("v");
+    }
+    if (s_status[0]) {
+        s_spr->setTextColor(TFT_GREEN, TFT_BLACK);
+        s_spr->setCursor(6, HINT_Y - 12);
+        s_spr->print(s_status);
+    }
+    drawHint("Enter=отпр.  f=избранное  Del=назад");
+}
+
+// Избранные устройства (SD-карта): Enter — передача, «-» — удалить.
+static void renderFavorites() {
+    drawTitle("Избранные устройства");
+    int count = fav::count();
+
+    if (count == 0) {
+        s_spr->setTextColor(TFT_LIGHTGRAY, TFT_BLACK);
+        s_spr->setCursor(6, LIST_Y);
+        s_spr->print("Список пуст.");
+        s_spr->setCursor(6, LIST_Y + ROW);
+        s_spr->print("Добавьте клавишей f в режиме");
+        s_spr->setCursor(6, LIST_Y + 2 * ROW);
+        s_spr->print("ручного перебора (SD-карта).");
+        if (!fav::ready()) {
+            s_spr->setTextColor(TFT_DARKGREY, TFT_BLACK);
+            s_spr->setCursor(6, LIST_Y + 4 * ROW);
+            s_spr->print("SD-карта не найдена.");
+        }
+        drawHint("Del=назад");
+        return;
+    }
+
+    static const char* rowPtrs[LIST_ROWS];
+    static char rowBufs[LIST_ROWS][44];
+    for (int vi = 0; vi < LIST_ROWS; vi++) {
+        int i = s_favScroll + vi;
+        if (i >= count) break;
+        const FavEntry& e = fav::get(i);
+        if (e.cat == CAT_TV) {
+            snprintf(rowBufs[vi], sizeof(rowBufs[vi]), "%s", e.name);
+        } else {
+            snprintf(rowBufs[vi], sizeof(rowBufs[vi]), "%s: %s", e.name, e.btn);
+        }
+        rowPtrs[vi] = rowBufs[vi];
+    }
+    for (int vi = 0; vi < LIST_ROWS; vi++) {
+        int i = s_favScroll + vi;
+        if (i >= count) break;
+        drawListRow(vi, i, rowPtrs[vi], i == s_favIdx);
+    }
+    if (s_favScroll > 0) {
+        s_spr->setTextColor(TFT_DARKGREY, TFT_BLACK);
+        s_spr->setCursor(SW - 10, LIST_Y - 2);
+        s_spr->print("^");
+    }
+    if (s_favScroll + LIST_ROWS < count) {
+        s_spr->setTextColor(TFT_DARKGREY, TFT_BLACK);
+        s_spr->setCursor(SW - 10, HINT_Y - 14);
+        s_spr->print("v");
+    }
+    if (s_status[0]) {
+        s_spr->setTextColor(TFT_GREEN, TFT_BLACK);
+        s_spr->setCursor(6, HINT_Y - 12);
+        s_spr->print(s_status);
+    }
+    drawHint("Enter=передать  -=удалить  Del=назад");
 }
 
 static void renderSettings() {
@@ -464,6 +608,8 @@ static void render() {
         case SCR_CATEGORIES:  renderCategories();  break;
         case SCR_DEVICES:     renderDevices();     break;
         case SCR_CODES:       renderCodes();       break;
+        case SCR_MANUAL:      renderManual();      break;
+        case SCR_FAVORITES:   renderFavorites();   break;
         case SCR_HELP:        renderHelp();        break;
         case SCR_SETTINGS:    renderSettings();    break;
     }
@@ -498,6 +644,16 @@ static void scrollDevList() {
     (void)count;
 }
 
+static void scrollManual() {
+    if (s_manIdx < s_manScroll) s_manScroll = s_manIdx;
+    if (s_manIdx >= s_manScroll + LIST_ROWS) s_manScroll = s_manIdx - LIST_ROWS + 1;
+}
+
+static void scrollFav() {
+    if (s_favIdx < s_favScroll) s_favScroll = s_favIdx;
+    if (s_favIdx >= s_favScroll + LIST_ROWS) s_favScroll = s_favIdx - LIST_ROWS + 1;
+}
+
 static void sendCurrentCode() {
     uint16_t idx = s_catList[s_catIdx][s_devIdx];
     const IrCode& c = kIrCodes[idx];
@@ -506,19 +662,25 @@ static void sendCurrentCode() {
     s_dirty = true;
 }
 
-static void handleInput(bool up, bool down, bool ok, bool back) {
-    if (!up && !down && !ok && !back) return;
+static void handleInput(bool up, bool down, bool ok, bool back,
+                        bool favK, bool minusK) {
+    if (!up && !down && !ok && !back && !favK && !minusK) return;
 
     switch (s_screen) {
         case SCR_MAIN:
             if (up && s_menuIdx > 0) { s_menuIdx--; s_dirty = true; }
-            if (down && s_menuIdx < 3) { s_menuIdx++; s_dirty = true; }
+            if (down && s_menuIdx < 5) { s_menuIdx++; s_dirty = true; }
             if (ok) {
                 s_status[0] = 0;
-                if (s_menuIdx == 0) { s_screen = SCR_SWEEP_GROUP; s_dirty = true; }
-                else if (s_menuIdx == 1) { s_screen = SCR_CATEGORIES; s_dirty = true; }
-                else if (s_menuIdx == 2) { s_screen = SCR_HELP; s_helpIdx = 0; s_helpScroll = 0; s_dirty = true; }
-                else { s_screen = SCR_SETTINGS; s_dirty = true; }
+                switch (s_menuIdx) {
+                    case 0:  s_screen = SCR_SWEEP_GROUP; break;
+                    case 1:  s_catNav = NAV_MANUAL;  s_screen = SCR_CATEGORIES; break;
+                    case 2:  s_catNav = NAV_DEVICES; s_screen = SCR_CATEGORIES; break;
+                    case 3:  s_favIdx = 0; s_favScroll = 0; s_screen = SCR_FAVORITES; break;
+                    case 4:  s_helpIdx = 0; s_helpScroll = 0; s_screen = SCR_HELP; break;
+                    default: s_screen = SCR_SETTINGS; break;
+                }
+                s_dirty = true;
             }
             break;
 
@@ -551,8 +713,17 @@ static void handleInput(bool up, bool down, bool ok, bool back) {
             if (up && s_catIdx > 0) { s_catIdx--; s_dirty = true; }
             if (down && s_catIdx < CAT_COUNT - 1) { s_catIdx++; s_dirty = true; }
             if (ok) {
-                s_devIdx = 0; s_devScroll = 0;
-                s_screen = SCR_DEVICES; s_dirty = true;
+                s_status[0] = 0;
+                if (s_catNav == NAV_MANUAL) {
+                    s_manCat = s_catIdx;
+                    s_manIdx = 0;
+                    s_manScroll = 0;
+                    s_screen = SCR_MANUAL;
+                } else {
+                    s_devIdx = 0; s_devScroll = 0;
+                    s_screen = SCR_DEVICES;
+                }
+                s_dirty = true;
             }
             if (back) { s_screen = SCR_MAIN; s_dirty = true; }
             break;
@@ -574,6 +745,74 @@ static void handleInput(bool up, bool down, bool ok, bool back) {
             if (ok) sendCurrentCode();
             if (back) { s_screen = SCR_DEVICES; s_dirty = true; }
             break;
+
+        case SCR_MANUAL: {
+            int count = s_catCount[s_manCat];
+            if (up && s_manIdx > 0) { s_manIdx--; scrollManual(); s_dirty = true; }
+            if (down && s_manIdx < count - 1) { s_manIdx++; scrollManual(); s_dirty = true; }
+            if (ok && count > 0) {
+                const IrCode& c = kIrCodes[s_catList[s_manCat][s_manIdx]];
+                s_status[0] = 0;
+                if (!ir_tx::send(c))
+                    snprintf(s_status, sizeof(s_status), ">> Ошибка отправки");
+                // сразу переходим к следующему (в конце списка — к началу)
+                s_manIdx = (s_manIdx + 1) % count;
+                scrollManual();
+                s_dirty = true;
+            }
+            if (favK && count > 0) {
+                const IrCode& c = kIrCodes[s_catList[s_manCat][s_manIdx]];
+                switch (fav::add(c)) {
+                    case 0:  snprintf(s_status, sizeof(s_status),
+                                      "Сохранено: %s", c.name); break;
+                    case 1:  snprintf(s_status, sizeof(s_status),
+                                      "Уже в избранном"); break;
+                    case -1: snprintf(s_status, sizeof(s_status),
+                                      "Нет SD-карты"); break;
+                    case -3: snprintf(s_status, sizeof(s_status),
+                                      "Список избранного полон"); break;
+                    default: snprintf(s_status, sizeof(s_status),
+                                      "Ошибка записи SD"); break;
+                }
+                s_dirty = true;
+            }
+            if (back) {
+                if (s_manIdx > 0) {
+                    s_manIdx--; scrollManual(); s_dirty = true;
+                } else {
+                    s_status[0] = 0;
+                    s_screen = SCR_CATEGORIES; s_dirty = true;
+                }
+            }
+            break;
+        }
+
+        case SCR_FAVORITES: {
+            int count = fav::count();
+            if (up && s_favIdx > 0) { s_favIdx--; scrollFav(); s_dirty = true; }
+            if (down && s_favIdx < count - 1) { s_favIdx++; scrollFav(); s_dirty = true; }
+            if (ok && count > 0) {
+                FavEntry e = fav::get(s_favIdx);   // копия: запись стабильна
+                IrCode c;
+                fav::toIrCode(e, c);
+                bool sent = ir_tx::send(c);
+                snprintf(s_status, sizeof(s_status),
+                         sent ? ">> Отправлено!" : ">> Ошибка отправки");
+                s_dirty = true;
+            }
+            if (minusK && count > 0) {
+                if (fav::removeAt(s_favIdx))
+                    snprintf(s_status, sizeof(s_status), "Удалено");
+                else
+                    snprintf(s_status, sizeof(s_status), "Ошибка удаления SD");
+                if (s_favIdx >= fav::count()) s_favIdx = fav::count() - 1;
+                if (s_favIdx < 0) s_favIdx = 0;
+                scrollFav();
+                s_dirty = true;
+            }
+            if (back) { s_status[0] = 0; s_screen = SCR_MAIN; s_dirty = true; }
+            break;
+        }
 
         case SCR_HELP:
             if (up && s_helpIdx > 0) { s_helpIdx--; s_dirty = true; }
@@ -622,13 +861,16 @@ static void pollKeys() {
 
     auto ks = M5Cardputer.Keyboard.keysState();
     bool up = false, down = false, ok = false, back = false;
+    bool favK = false, minusK = false;
     if (ks.enter) ok = true;
     if (ks.del) back = true;
     for (auto c : ks.word) {
         if (c == ';' || c == 'w' || c == 'W') up = true;
         if (c == '.' || c == 's' || c == 'S') down = true;
+        if (c == 'f' || c == 'F') favK = true;
+        if (c == '-') minusK = true;
     }
-    handleInput(up, down, ok, back);
+    handleInput(up, down, ok, back, favK, minusK);
 }
 
 // ---------------- заставка ----------------
@@ -644,7 +886,7 @@ static void showSplash() {
 
     s_spr->setTextSize(1);
     s_spr->setTextColor(TFT_DARKGREY, TFT_BLACK);
-    const char* sub = "v1.0  Cardputer ADV";
+    const char* sub = "v1.1  Cardputer ADV";
     s_spr->setCursor((SW - (int)strlen(sub) * 6) / 2, SH / 2 + 14);
     s_spr->print(sub);
 
@@ -684,6 +926,11 @@ void setup() {
     ir_tx::begin(s_activePin);
     buildCategoryLists();
 
+    // SD-карта и список избранных устройств
+    bool sdOk = fav::begin();
+    Serial.printf("SD: %s, избранное: %d\n",
+                  sdOk ? "OK" : "не найдена", fav::count());
+
     showSplash();
 
     // рабочее меню — кириллическим шрифтом
@@ -700,5 +947,15 @@ void loop() {
     pollKeys();
     sweepStep();
     if (s_dirty) render();
+#ifdef IRGONE_HEARTBEAT
+    // отладочный heartbeat: сборка с -DIRGONE_HEARTBEAT (arduino-cli:
+    // --build-property "compiler.cpp.extra_flags=-DIRGONE_HEARTBEAT")
+    static unsigned long lastBeat = 0;
+    if (millis() - lastBeat >= 2000) {
+        lastBeat = millis();
+        Serial.printf("alive %lu ms, screen=%d, fav=%d, sd=%d\n",
+                      millis(), (int)s_screen, fav::count(), (int)fav::ready());
+    }
+#endif
     delay(5);
 }
